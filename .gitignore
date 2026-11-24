@@ -1,0 +1,4 @@
+gene_lists/*.txt
+!gene_lists/README.txt
+__pycache__/
+.pytest_cache/

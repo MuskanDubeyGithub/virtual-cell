@@ -1,0 +1,141 @@
+"""Tests for the prompt, the authoring driver and the run comparison (M2)."""
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from compare_runs import compare, jaccard
+from tests.test_template import SYMBOLS
+
+ROOT = Path(__file__).parent.parent
+PROMPT = ROOT / "prompts" / "agent_prompt_nbp_nb.md"
+REPO_FILES = ["niche_blueprint_nb.py", "nbp_common.py", "nb_model.py", "scenario.py", "run_authoring.py",
+              "toy_nbp_nb.py", "prompts/agent_prompt_nbp_nb.md", "scenarios/cd8_toy.jsonc"]
+
+
+# --- the prompt -----------------------------------------------------------
+
+def test_prompt_names_the_nb_api():
+    text = PROMPT.read_text()
+    for call in ["add_module", "add_negative_control", "set_lfc", "set_baseline",
+                 "abstain_baseline", "niche_blueprint_nb.py", "--describe", "--check-params"]:
+        assert call in text
+
+
+def test_prompt_names_no_other_model():
+    text = PROMPT.read_text().lower()
+    for word in ["detection", "log odds", "niche_blueprint_detection"]:
+        assert word not in text
+
+
+def test_prompt_contains_no_real_genes():
+    # keeps the agent blind: no example gene the agent could copy
+    words = set(PROMPT.read_text().replace("`", " ").split())
+    assert not words & SYMBOLS
+
+
+# --- the driver -------------------------------------------------------------
+
+@pytest.fixture
+def repo(tmp_path):
+    """A copy of the repository, with a small gene list, in a temp folder."""
+    r = tmp_path / "repo"
+    for f in REPO_FILES:
+        (r / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / f, r / f)
+    (r / "gene_lists").mkdir()
+    (r / "gene_lists" / "mouse.txt").write_text("\n".join(sorted(SYMBOLS)))
+    return r
+
+
+@pytest.fixture
+def fake_claude(tmp_path, repo):
+    """Stands in for Claude Code: writes the toy NBP into the run directory."""
+    stub = tmp_path / "fake_claude"
+    stub.write_text(
+        "#!/bin/sh\n"
+        "ls > logs/seen_by_agent.txt\n"
+        f"cp '{repo / 'toy_nbp_nb.py'}' niche_blueprint_nb.py\n"
+        "echo '{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", "
+        "\"name\": \"WebSearch\", \"input\": {\"query\": \"exhaustion markers\"}}]}}'\n"
+        "echo '{\"type\": \"result\", \"total_cost_usd\": 0.0, \"num_turns\": 1, \"is_error\": false}'\n"
+    )
+    stub.chmod(0o755)
+    return stub
+
+
+def driver(repo, *args):
+    return subprocess.run(
+        [sys.executable, str(repo / "run_authoring.py"), "--scenario",
+         str(repo / "scenarios" / "cd8_toy.jsonc"), "--model", "test-model",
+         "--effort", "high", *args],
+        capture_output=True, text=True)
+
+
+def test_work_root_inside_repo_is_refused(repo):
+    out = driver(repo, "--work-root", str(repo / "runs"), "--dry-run")
+    assert out.returncode != 0
+    assert "outside the repository" in out.stderr
+
+
+def test_dry_run_prepares_only_what_the_agent_may_see(repo, tmp_path):
+    out = driver(repo, "--work-root", str(tmp_path / "runs"), "--dry-run")
+    assert out.returncode == 0, out.stderr
+    run_dir = next((tmp_path / "runs").glob("*/*_run01"))
+    files = sorted(str(p.relative_to(run_dir)) for p in run_dir.rglob("*") if p.is_file())
+    assert files == ["gene_lists/mouse.txt", "nb_model.py", "nbp_common.py", "niche_blueprint_nb.py",
+                     "prompt.md", "run.json", "scenario.jsonc", "scenario.py"]
+    assert "--safe-mode" in out.stdout and "--strict-mcp-config" in out.stdout
+
+
+def test_full_run_with_fake_agent(repo, tmp_path, fake_claude):
+    out = driver(repo, "--work-root", str(tmp_path / "runs"), "--runs", "2",
+                 "--claude-bin", str(fake_claude))
+    assert out.returncode == 0, out.stderr
+    run_dirs = sorted((tmp_path / "runs").glob("*/*_run0[12]"))
+    assert len(run_dirs) == 2
+    for d in run_dirs:
+        meta = json.loads((d / "run.json").read_text())
+        assert meta["static_check"] == "passed"
+        assert meta["checks_passed"] is True
+        assert meta["num_turns"] == 1
+        assert meta["web_searches"] == ["exhaustion markers"]
+        assert (d / "logs" / "transcript.jsonl").exists()
+        assert "run.json" not in (d / "logs" / "seen_by_agent.txt").read_text()
+        summary = json.loads((d / "summary.json").read_text())
+        assert summary["n_genes_per_state"] == {"gut": 2, "tumour": 3}
+        params = (d / "params.csv").read_text().splitlines()
+        assert len(params) == 1 + 15 * 3
+
+
+def test_run_numbers_continue(repo, tmp_path):
+    for _ in range(2):
+        driver(repo, "--work-root", str(tmp_path / "runs"), "--dry-run")
+    names = sorted(d.name[-5:] for d in (tmp_path / "runs").glob("*/*_run*"))
+    assert names == ["run01", "run02"]
+
+
+# --- comparing runs ---------------------------------------------------------
+
+def test_jaccard():
+    assert jaccard({"A", "B"}, {"B", "C"}) == pytest.approx(1 / 3)
+    assert jaccard(set(), set()) == 1.0
+
+
+def test_compare_two_runs(tmp_path):
+    def summary(tumour, modules):
+        return {"genes_per_state": {"tumour": tumour, "gut": ["Cd69"]}, "modules": modules,
+                "passed": True}
+    runs = {
+        "run01": summary(["Pdcd1", "Tox"], {"exhaustion": {"states": ["tumour"]}}),
+        "run02": summary(["Pdcd1", "Havcr2"], {"T_cell_exhaustion": {"states": ["tumour"]}}),
+    }
+    mean = compare(runs, tmp_path, module_map={("run02", "T_cell_exhaustion"): "exhaustion"})
+    assert mean == {"gut": 1.0, "tumour": pytest.approx(1 / 3, abs=1e-4)}
+    recurrence = (tmp_path / "recurrence.csv").read_text()
+    assert "tumour,Pdcd1,2,2" in recurrence
+    assert "run01,run02,tumour,1.0" in (tmp_path / "module_overlap.csv").read_text()

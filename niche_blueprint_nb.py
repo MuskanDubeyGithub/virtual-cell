@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Niche blueprint, negative binomial model.
+
+AGENTS: EDIT ONLY `build_niche_blueprint` at the bottom of this file.
+The API is documented in per method docstrings in nbp_common.py
+(modules and controls) and nb_model.py (fold changes). Verification:
+
+    python3 niche_blueprint_nb.py --scenario scenario.jsonc --describe
+
+This must exit cleanly before the task is done.
+"""
+
+from nb_model import NBBlueprint
+from nbp_common import run_cli
+
+# ============================================================
+# AGENT EDIT POINT
+# Edit only inside build_niche_blueprint() below. Do not add new
+# helpers, classes or methods. Write every argument as an inline
+# literal. Use only the NBBlueprint API.
+# ============================================================
+
+
+def build_niche_blueprint(nbp: NBBlueprint) -> NBBlueprint:
+    """Agent: define gene modules, negative controls and fold changes here.
+
+    API:
+      - add_module(name, states, genes)
+      - add_negative_control(gene)
+      - set_lfc(gene, state, value)
+    """
+    # TODO(AGENT): replace the examples below and delete any you do not use.
+    #
+    # nbp.add_module(
+    #     "<<EXAMPLE_MODULE>>",
+    #     states=["<<EXAMPLE_STATE>>"],
+    #     genes=["<<EXAMPLE_GENE_A>>", "<<EXAMPLE_GENE_B>>"],
+    # )
+    # nbp.add_negative_control("<<EXAMPLE_CONTROL_GENE>>")
+    # nbp.set_lfc("<<EXAMPLE_GENE_A>>", "<<EXAMPLE_STATE>>", 1.0)
+    return nbp
+
+
+if __name__ == "__main__":
+    run_cli(build_niche_blueprint, "Niche blueprint (negative binomial model).", NBBlueprint)

@@ -1,0 +1,16 @@
+{
+  // which organism the cells come from
+  "species": "mouse",
+  "cell_type": "CD8 T cell",
+  // every other state is described relative to this one
+  "baseline_state": "blood",
+  "states": {
+    "blood":  {"tissue": "blood",      "description": "circulating cells"},
+    "gut":    {"tissue": "gut lining", "description": "most are resident memory cells"},
+    "tumour": {"tissue": "tumour",     "description": "many cells are exhausted"}
+  },
+  // null means unspecified, never filled with a default
+  "age": null,
+  "sex": null,
+  "notes": null
+}

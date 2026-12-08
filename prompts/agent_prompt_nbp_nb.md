@@ -4,7 +4,8 @@ Write a niche blueprint for the cell type in `scenario.jsonc`: which
 genes separate each of its states from the baseline state, by how much,
 and how each gene's counts are distributed in the baseline state.
 Record it by editing ONLY the `build_niche_blueprint()` function in
-`niche_blueprint_nb.py`. Do not create or modify any other file.
+`niche_blueprint_nb.py`, and explain your choices in `notes.md` (see
+Notes). Do not create or modify any other file.
 
 ## Scenario
 
@@ -90,10 +91,24 @@ Each prints the blueprint or the checks and must end with
 `build_niche_blueprint()` and run it again. Warnings do not fail the
 checks.
 
+## Notes
+
+Keep a file `notes.md` in this folder. After each of the four steps,
+before you start the next one, add a section `## Step N: <name>` with:
+
+- **Decided:** what you chose in this step, in a few lines.
+- **Why:** the reasons, and which knowledge or sources they rest on.
+- **Considered and left out:** options you weighed but did not take.
+- **Unsure:** what you are least confident about, and why.
+
+Write the section when you finish the step, not all at the end. Keep
+each section short (about 10 to 20 lines). `notes.md` is read by people;
+the harness does not parse it.
+
 ## Deliverable
 
 An edited `niche_blueprint_nb.py` whose `build_niche_blueprint()` holds
 the gene modules for every non baseline state, the negative controls,
 a fold change for every module gene in every non baseline state, and a
 baseline mean and dispersion (or an abstention) for every gene, and
-passes `--check-params`.
+passes `--check-params`; plus a `notes.md` with one section per step.

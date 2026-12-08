@@ -13,7 +13,7 @@ from tests.test_template import SYMBOLS
 
 ROOT = Path(__file__).parent.parent
 PROMPT = ROOT / "prompts" / "agent_prompt_nbp_nb.md"
-REPO_FILES = ["niche_blueprint_nb.py", "nbp_common.py", "nb_model.py", "scenario.py", "run_authoring.py",
+REPO_FILES = ["show_transcript.py", "niche_blueprint_nb.py", "nbp_common.py", "nb_model.py", "scenario.py", "run_authoring.py",
               "toy_nbp_nb.py", "prompts/agent_prompt_nbp_nb.md", "scenarios/cd8_toy.jsonc"]
 
 
@@ -24,6 +24,13 @@ def test_prompt_names_the_nb_api():
     for call in ["add_module", "add_negative_control", "set_lfc", "set_baseline",
                  "abstain_baseline", "niche_blueprint_nb.py", "--describe", "--check-params"]:
         assert call in text
+
+
+def test_prompt_asks_for_notes_after_each_step():
+    text = PROMPT.read_text()
+    assert "notes.md" in text and "## Step N" in text
+    for heading in ["Decided", "Why", "Considered and left out", "Unsure"]:
+        assert heading in text
 
 
 def test_prompt_names_no_other_model():
@@ -59,7 +66,10 @@ def fake_claude(tmp_path, repo):
     stub.write_text(
         "#!/bin/sh\n"
         "ls > logs/seen_by_agent.txt\n"
+        "ls logs > logs/seen_logs_by_agent.txt\n"
         f"cp '{repo / 'toy_nbp_nb.py'}' niche_blueprint_nb.py\n"
+        "printf '## Step 1: modules\\n## Step 2: controls\\n## Step 3: fold changes\\n"
+        "## Step 4: baseline\\n' > notes.md\n"
         "echo '{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", "
         "\"name\": \"WebSearch\", \"input\": {\"query\": \"exhaustion markers\"}}]}}'\n"
         "echo '{\"type\": \"result\", \"total_cost_usd\": 0.0, \"num_turns\": 1, \"is_error\": false}'\n"
@@ -105,7 +115,12 @@ def test_full_run_with_fake_agent(repo, tmp_path, fake_claude):
         assert meta["num_turns"] == 1
         assert meta["web_searches"] == ["exhaustion markers"]
         assert (d / "logs" / "transcript.jsonl").exists()
+        assert "Searches the web" in (d / "logs" / "transcript.md").read_text()
+        assert meta["notes_sections"] == 4
         assert "run.json" not in (d / "logs" / "seen_by_agent.txt").read_text()
+        seen_logs = (d / "logs" / "seen_logs_by_agent.txt").read_text()
+        assert "transcript" not in seen_logs and "stderr" not in seen_logs
+        assert not list(d.parent.glob("*.pending*"))  # nothing left beside the run folders
         summary = json.loads((d / "summary.json").read_text())
         assert summary["n_genes_per_state"] == {"gut": 2, "tumour": 3}
         params = (d / "params.csv").read_text().splitlines()

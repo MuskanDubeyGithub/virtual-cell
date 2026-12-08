@@ -30,6 +30,7 @@ PROMPTS = {"nb": "prompts/agent_prompt_nbp_nb.md"}
 SHARED = ["nbp_common.py", "nb_model.py", "scenario.py"]
 
 sys.path.insert(0, str(REPO))
+from show_transcript import load_events, render  # noqa: E402
 from nbp_common import check_static, default_gene_list  # noqa: E402
 from scenario import load_scenario  # noqa: E402
 
@@ -113,7 +114,14 @@ def finish(args, run_dir: Path, proc, started: float) -> dict:
     (run_dir / "logs" / "checks.log").write_text(checks.stdout + checks.stderr)
     record["checks_passed"] = checks.returncode == 0
 
-    record.update(read_transcript(run_dir / "logs" / "transcript.jsonl"))
+    transcript = run_dir / "logs" / "transcript.jsonl"
+    record.update(read_transcript(transcript))
+    (run_dir / "logs" / "transcript.md").write_text(
+        render(load_events(transcript), title=f"Agent transcript: {run_dir.name}"))
+
+    notes = run_dir / "notes.md"
+    text = notes.read_text() if notes.exists() else ""
+    record["notes_sections"] = sum(1 for line in text.splitlines() if line.startswith("## Step"))
     return record
 
 
@@ -174,8 +182,9 @@ def main() -> None:
             pending.rename(run_dir / "run.json")
             print(f"[dry run] {run_dir}\n  {' '.join(cmd[:2])} <prompt.md> {' '.join(cmd[3:])}")
             continue
-        out = open(run_dir / "logs" / "transcript.jsonl", "w")
-        err = open(run_dir / "logs" / "agent_stderr.log", "w")
+        # also kept beside the run folder while the agent works, then moved into logs/
+        out = open(cohort / f"{run_dir.name}.transcript.pending.jsonl", "w")
+        err = open(cohort / f"{run_dir.name}.stderr.pending.log", "w")
         proc = subprocess.Popen(cmd, cwd=run_dir, env=env, stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=err)
         procs.append((run_dir, proc, time.time(), meta, out, err))
@@ -185,6 +194,8 @@ def main() -> None:
         proc.wait()
         out.close()
         err.close()
+        Path(out.name).rename(run_dir / "logs" / "transcript.jsonl")
+        Path(err.name).rename(run_dir / "logs" / "agent_stderr.log")
         meta.update(finish(args, run_dir, proc, started))
         (run_dir / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
         (cohort / f"{run_dir.name}.pending.json").unlink(missing_ok=True)

@@ -67,6 +67,7 @@ def fake_claude(tmp_path, repo):
         "#!/bin/sh\n"
         "ls > logs/seen_by_agent.txt\n"
         "ls logs > logs/seen_logs_by_agent.txt\n"
+        "ls .. > logs/siblings_seen_by_agent.txt\n"
         f"cp '{repo / 'toy_nbp_nb.py'}' niche_blueprint_nb.py\n"
         "printf '## Step 1: modules\\n## Step 2: controls\\n## Step 3: fold changes\\n"
         "## Step 4: baseline\\n' > notes.md\n"
@@ -121,6 +122,10 @@ def test_full_run_with_fake_agent(repo, tmp_path, fake_claude):
         seen_logs = (d / "logs" / "seen_logs_by_agent.txt").read_text()
         assert "transcript" not in seen_logs and "stderr" not in seen_logs
         assert not list(d.parent.glob("*.pending*"))  # nothing left beside the run folders
+        # the agent worked alone: no other run folder beside its own
+        assert (d / "logs" / "siblings_seen_by_agent.txt").read_text().split() == [d.name]
+        assert meta["changed_copies"] == []
+        assert meta["paths_outside_run_folder"] == []
         summary = json.loads((d / "summary.json").read_text())
         assert summary["n_genes_per_state"] == {"gut": 2, "tumour": 3}
         params = (d / "params.csv").read_text().splitlines()
@@ -154,3 +159,64 @@ def test_compare_two_runs(tmp_path):
     recurrence = (tmp_path / "recurrence.csv").read_text()
     assert "tumour,Pdcd1,2,2" in recurrence
     assert "run01,run02,tumour,1.0" in (tmp_path / "module_overlap.csv").read_text()
+
+
+# --- the agent cannot weaken the final check ---------------------------------
+
+@pytest.fixture
+def sabotaging_claude(tmp_path):
+    """An agent that leaves the blueprint empty and switches off its copy of the gene checks."""
+    stub = tmp_path / "sabotaging_claude"
+    stub.write_text(
+        "#!/bin/sh\n"
+        "printf '\\ndef find_problems(nbp, symbols):\\n    return []\\n' >> nbp_common.py\n"
+        "echo '{\"type\": \"result\", \"total_cost_usd\": 0.0, \"num_turns\": 1}'\n"
+    )
+    stub.chmod(0o755)
+    return stub
+
+
+def test_final_check_uses_the_repository_code(repo, tmp_path, sabotaging_claude):
+    out = driver(repo, "--work-root", str(tmp_path / "runs"), "--claude-bin", str(sabotaging_claude))
+    assert out.returncode == 0, out.stderr
+    d = next((tmp_path / "runs").glob("*/*_run01"))
+    # with its own copy the empty blueprint would pass; with ours it fails
+    own = subprocess.run([sys.executable, "niche_blueprint_nb.py", "--scenario", "scenario.jsonc",
+                          "--describe"], cwd=d, capture_output=True, text=True)
+    assert own.returncode == 0
+    meta = json.loads((d / "run.json").read_text())
+    assert meta["checks_passed"] is False
+    assert meta["changed_copies"] == ["nbp_common.py"]
+    assert "changed its copies" in out.stdout
+
+
+# --- paths outside the run folder ----------------------------------------------
+
+def bash(command):
+    return {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}
+
+
+def test_outside_paths_clean_run():
+    from run_authoring import outside_paths
+    d = Path("/var/folders/ab/nbp_x/261208_run05")
+    events = [bash(f"cd {d}; cat scenario.jsonc nbp_common.py"),
+              bash("python3 niche_blueprint_nb.py --scenario scenario.jsonc --describe 2>/dev/null"),
+              bash("cat >> notes.md <<'EOF'\nPD-1/TIM-3 up, -4 (gut) / -3 (tumour)...\nEOF"),
+              {"type": "assistant", "message": {"content": [
+                  {"type": "tool_use", "name": "Edit",
+                   "input": {"file_path": f"/private{d}/niche_blueprint_nb.py"}}]}}]
+    assert outside_paths(events, d) == []
+
+
+def test_outside_paths_flags_other_folders():
+    from run_authoring import outside_paths
+    d = Path("/var/folders/ab/nbp_x/261208_run05")
+    events = [bash("ls .. && cat ../261208_run04/niche_blueprint_nb.py"),
+              bash("cat ~/Downloads/nbp/toy_nbp_nb.py"),
+              bash("ls /Users/someone/nbp_runs")]
+    found = outside_paths(events, d)
+    assert ".." in found
+    assert "../261208_run04/niche_blueprint_nb.py" in found
+    assert "~/Downloads/nbp/toy_nbp_nb.py" in found
+    assert "/Users/someone/nbp_runs" in found

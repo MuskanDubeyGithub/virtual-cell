@@ -215,3 +215,14 @@ def test_arguments_must_be_literals(tmp_path):
                   'nbp.add_negative_control("Ac" + "tb")')
     with pytest.raises(RuntimeError, match="inline literals"):
         check_static(TEMPLATE, path)
+
+
+def test_template_names_every_method_of_the_prompt():
+    # the form and the prompt must describe the same API
+    import ast
+    tree = ast.parse(TEMPLATE.read_text())
+    func = next(n for n in tree.body if isinstance(n, ast.FunctionDef))
+    doc = ast.get_docstring(func)
+    for method in ["add_module", "add_negative_control", "set_lfc", "set_baseline", "abstain_baseline"]:
+        assert method in doc
+    assert "--check-params" in ast.get_docstring(tree)

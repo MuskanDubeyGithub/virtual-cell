@@ -3,11 +3,16 @@
 
 AGENTS: EDIT ONLY `build_niche_blueprint` at the bottom of this file.
 The API is documented in per method docstrings in nbp_common.py
-(modules and controls) and nb_model.py (fold changes). Verification:
+(modules and controls) and nb_model.py (fold changes and baseline
+distribution). Verification, after the modules and controls:
 
     python3 niche_blueprint_nb.py --scenario scenario.jsonc --describe
 
-This must exit cleanly before the task is done.
+and after the fold changes and baseline distribution:
+
+    python3 niche_blueprint_nb.py --scenario scenario.jsonc --check-params
+
+Both must end with `Checks: all passed` before the task is done.
 """
 
 from nb_model import NBBlueprint

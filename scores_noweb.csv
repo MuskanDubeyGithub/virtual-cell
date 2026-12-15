@@ -1,0 +1,6 @@
+run,state,genes_named,genes_scored,genes_not_testable,precision,precision_with_direction,random_precision,random_precision_p95,recall,lfc_spearman,flat_genes,controls_scored,controls_that_changed,changed_in_data
+261215_run06,tumour,40,40,0,0.1,0.1,0.015,0.05,0.016,0.148,0,14,0,246
+261215_run07,tumour,38,38,0,0.079,0.079,0.015,0.053,0.012,0.083,0,12,0,246
+261215_run08,tumour,37,37,0,0.108,0.081,0.015,0.054,0.016,0.051,0,14,0,246
+261215_run09,tumour,45,45,0,0.133,0.133,0.015,0.044,0.024,0.125,0,14,0,246
+261215_run10,tumour,36,36,0,0.083,0.083,0.014,0.056,0.012,0.052,0,15,0,246

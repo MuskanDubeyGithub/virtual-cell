@@ -2,3 +2,8 @@ gene_lists/*.txt
 !gene_lists/README.txt
 __pycache__/
 .pytest_cache/
+
+# downloaded data and the AnnData built from it: too big for git, and both can
+# be rebuilt (see prepare_zheng.py)
+GSE156728_*
+*.h5ad

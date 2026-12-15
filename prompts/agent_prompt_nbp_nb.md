@@ -5,7 +5,9 @@ genes separate each of its states from the baseline state, by how much,
 and how each gene's counts are distributed in the baseline state.
 Record it by editing ONLY the `build_niche_blueprint()` function in
 `niche_blueprint_nb.py`, and explain your choices in `notes.md` (see
-Notes). Do not create or modify any other file.
+Notes). Do not create or modify any other file, and write nothing outside
+this folder: keep backups, scratch files and anything else you need inside
+it, never in /tmp or another shared place.
 
 ## Scenario
 
@@ -29,7 +31,7 @@ Rules:
 
 ## Method
 
-There is no citation mechanism. Draw on what you know and on web search.
+There is no citation mechanism. Draw on what you know.
 Work in four steps, in this order, within the one function.
 
 1. **Gene modules.** For each non baseline state, register one or more
@@ -73,7 +75,7 @@ Use the `NBBlueprint` API as documented in the per method docstrings in
 - Use official gene symbols for the species, spelled exactly (symbols
   are case sensitive; aliases are not resolved).
 - Replace every `<<EXAMPLE_*>>` placeholder in the skeleton.
-- Do not look for or use expression data of any kind; the blueprint
+- Do not use expression data of any kind; the blueprint
   comes from knowledge of the literature only.
 
 ## Self verification

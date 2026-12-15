@@ -189,6 +189,16 @@ def test_mgi_report_keeps_only_genes(tmp_path):
     assert load_gene_list(path) == {"Pdcd1"}
 
 
+def test_hgnc_set_keeps_only_approved_symbols(tmp_path):
+    path = tmp_path / "human.txt"
+    path.write_text(
+        "hgnc_id\tsymbol\tname\tlocus_group\tstatus\n"
+        "HGNC:1\tPDCD1\tprogrammed cell death 1\tprotein-coding gene\tApproved\n"
+        "HGNC:2\tOLDNAME\twithdrawn entry\tother\tEntry Withdrawn\n"
+    )
+    assert load_gene_list(path) == {"PDCD1"}
+
+
 # --- static rules: edit only the one function, inline literals ----------
 
 def edited(tmp_path, old, new):

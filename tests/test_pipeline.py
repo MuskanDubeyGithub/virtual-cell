@@ -1,5 +1,7 @@
 """Tests for the prompt, the authoring driver and the run comparison (M2)."""
 
+import argparse
+import csv
 import json
 import shutil
 import subprocess
@@ -24,6 +26,11 @@ def test_prompt_names_the_nb_api():
     for call in ["add_module", "add_negative_control", "set_lfc", "set_baseline",
                  "abstain_baseline", "niche_blueprint_nb.py", "--describe", "--check-params"]:
         assert call in text
+
+
+def test_prompt_says_to_keep_files_inside_the_folder():
+    text = PROMPT.read_text()
+    assert "outside" in text and "/tmp" in text
 
 
 def test_prompt_asks_for_notes_after_each_step():
@@ -151,14 +158,57 @@ def test_compare_two_runs(tmp_path):
         return {"genes_per_state": {"tumour": tumour, "gut": ["Cd69"]}, "modules": modules,
                 "passed": True}
     runs = {
-        "run01": summary(["Pdcd1", "Tox"], {"exhaustion": {"states": ["tumour"]}}),
-        "run02": summary(["Pdcd1", "Havcr2"], {"T_cell_exhaustion": {"states": ["tumour"]}}),
+        "run01": summary(["Pdcd1", "Tox"],
+                         {"exhaustion": {"states": ["tumour"], "genes": ["Pdcd1", "Tox"]}}),
+        "run02": summary(["Pdcd1", "Havcr2"],
+                         {"T_cell_exhaustion": {"states": ["tumour"],
+                                                "genes": ["Pdcd1", "Havcr2"]}}),
     }
-    mean = compare(runs, tmp_path, module_map={("run02", "T_cell_exhaustion"): "exhaustion"})
+    mean = compare(runs, tmp_path)
     assert mean == {"gut": 1.0, "tumour": pytest.approx(1 / 3, abs=1e-4)}
     recurrence = (tmp_path / "recurrence.csv").read_text()
     assert "tumour,Pdcd1,2,2" in recurrence
-    assert "run01,run02,tumour,1.0" in (tmp_path / "module_overlap.csv").read_text()
+
+
+# --- modules are matched by their genes, not by their names ------------------
+
+def programme_rows(tmp_path):
+    with open(tmp_path / "module_programmes.csv") as f:
+        return list(csv.DictReader(f))
+
+
+def test_differently_named_modules_count_as_one_programme(tmp_path):
+    shared = ["PDCD1", "HAVCR2", "LAG3", "TIGIT"]
+    runs = {
+        "run01": {"passed": True, "genes_per_state": {"tumour": shared},
+                  "modules": {"exhaustion_checkpoint": {"states": ["tumour"],
+                                                        "genes": shared + ["TOX"]}}},
+        "run02": {"passed": True, "genes_per_state": {"tumour": shared},
+                  "modules": {"tumour_reactive_exhaustion": {"states": ["tumour"],
+                                                             "genes": shared + ["LAYN"]}}},
+    }
+    compare(runs, tmp_path)
+    rows = programme_rows(tmp_path)
+    assert len(rows) == 1
+    assert rows[0]["in_runs"] == "2" and rows[0]["of_runs"] == "2"
+    assert set(rows[0]["names_used"].split("; ")) == {"exhaustion_checkpoint",
+                                                      "tumour_reactive_exhaustion"}
+    assert set(rows[0]["genes_in_every_member"].split()) == set(shared)
+
+    matches = (tmp_path / "module_matches.csv").read_text()
+    assert "same programme" in matches
+
+
+def test_modules_with_different_genes_stay_apart(tmp_path):
+    runs = {
+        "run01": {"passed": True, "genes_per_state": {"tumour": ["PDCD1"]},
+                  "modules": {"exhaustion": {"states": ["tumour"], "genes": ["PDCD1", "LAG3"]}}},
+        "run02": {"passed": True, "genes_per_state": {"tumour": ["MKI67"]},
+                  "modules": {"proliferation": {"states": ["tumour"], "genes": ["MKI67", "TOP2A"]}}},
+    }
+    compare(runs, tmp_path)
+    assert len(programme_rows(tmp_path)) == 2
+    assert "no match" in (tmp_path / "module_matches.csv").read_text()
 
 
 # --- the agent cannot weaken the final check ---------------------------------
@@ -209,6 +259,14 @@ def test_outside_paths_clean_run():
     assert outside_paths(events, d) == []
 
 
+def test_outside_paths_ignores_about_numbers_in_notes():
+    # "~0.3" and "~30" mean "about"; they are not paths to the home folder
+    from run_authoring import outside_paths
+    d = Path("/var/folders/ab/nbp_x/261208_run05")
+    events = [bash("cat >> notes.md <<'EOF'\nmean ~0.3 UMIs, ~30 cells, off by ~2-3x\nEOF")]
+    assert outside_paths(events, d) == []
+
+
 def test_outside_paths_flags_other_folders():
     from run_authoring import outside_paths
     d = Path("/var/folders/ab/nbp_x/261208_run05")
@@ -220,3 +278,50 @@ def test_outside_paths_flags_other_folders():
     assert "../261208_run04/niche_blueprint_nb.py" in found
     assert "~/Downloads/nbp/toy_nbp_nb.py" in found
     assert "/Users/someone/nbp_runs" in found
+
+
+# --- the agent cannot look things up unless we allow it ----------------------
+
+def test_prompt_promises_no_tool_the_run_may_not_have():
+    # the prompt is the agent's only instruction, so it must not mention a tool
+    # that the run can disallow; the runner appends the true state instead
+    assert "web search" not in PROMPT.read_text().lower()
+
+
+def test_prompt_text_states_whether_the_web_is_available():
+    from run_authoring import prompt_text
+    off = prompt_text(argparse.Namespace(model_variant="nb", allow_web=False))
+    on = prompt_text(argparse.Namespace(model_variant="nb", allow_web=True))
+    assert PROMPT.read_text().rstrip() in off and PROMPT.read_text().rstrip() in on
+    assert "no web access" in off and "look nothing up" in off
+    assert "has web access" in on
+    assert "no expression data" in on
+
+
+def test_run_folder_keeps_the_prompt_the_agent_was_given(repo, tmp_path, fake_claude):
+    out = driver(repo, "--work-root", str(tmp_path / "runs"), "--claude-bin", str(fake_claude))
+    assert out.returncode == 0, out.stderr
+    d = next((tmp_path / "runs").glob("*/*_run01"))
+    written = (d / "prompt.md").read_text()
+    assert "## Looking things up" in written and "no web access" in written
+    assert json.loads((d / "run.json").read_text())["changed_copies"] == []
+
+
+def test_web_tools_are_off_by_default():
+    from run_authoring import claude_command, WEB_TOOLS
+    args = argparse.Namespace(claude_bin="claude", model="m", effort="high",
+                              no_isolate=False, allow_web=False)
+    cmd = claude_command(args, "prompt")
+    assert "--disallowed-tools" in cmd
+    for tool in WEB_TOOLS:
+        assert tool in cmd
+
+    args.allow_web = True
+    assert "--disallowed-tools" not in claude_command(args, "prompt")
+
+
+def test_run_json_records_whether_web_was_allowed(repo, tmp_path, fake_claude):
+    out = driver(repo, "--work-root", str(tmp_path / "runs"), "--claude-bin", str(fake_claude))
+    assert out.returncode == 0, out.stderr
+    d = next((tmp_path / "runs").glob("*/*_run01"))
+    assert json.loads((d / "run.json").read_text())["web_allowed"] is False

@@ -186,17 +186,22 @@ GENE_LIST_DIR = Path(__file__).parent / "gene_lists"
 def load_gene_list(path) -> set[str]:
     """Official gene symbols for one species.
 
-    Accepts either one symbol per line, or the MGI report MRK_List2.rpt
-    (tab separated, with a "Marker Symbol" column; only rows whose
-    "Marker Type" is "Gene" are kept).
+    Accepts one symbol per line, the MGI report MRK_List2.rpt (mouse;
+    tab separated, with a "Marker Symbol" column, keeping only rows whose
+    "Marker Type" is "Gene"), or hgnc_complete_set.txt (human; tab
+    separated, with a "symbol" column, keeping only approved symbols).
     """
     lines = Path(path).read_text().splitlines()
     header = lines[0].split("\t") if lines else []
-    if "Marker Symbol" in header:
-        sym = header.index("Marker Symbol")
-        typ = header.index("Marker Type") if "Marker Type" in header else None
+    for symbol_column, filter_column, keep in [("Marker Symbol", "Marker Type", "Gene"),
+                                               ("symbol", "status", "Approved")]:
+        if symbol_column not in header:
+            continue
+        sym = header.index(symbol_column)
+        typ = header.index(filter_column) if filter_column in header else None
         return {row[sym] for row in (l.split("\t") for l in lines[1:])
-                if len(row) > sym and (typ is None or row[typ] == "Gene")}
+                if len(row) > sym and row[sym]
+                and (typ is None or len(row) <= typ or row[typ] == keep)}
     return {l.strip() for l in lines if l.strip() and not l.startswith("#")}
 
 

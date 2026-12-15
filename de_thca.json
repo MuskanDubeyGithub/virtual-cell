@@ -1,0 +1,11 @@
+{
+  "h5ad": "zheng_thca_cd8.h5ad",
+  "baseline": "adjacent_normal",
+  "paired": true,
+  "samples": 16,
+  "genes_tested": 16551,
+  "genes_dropped": 7597,
+  "padj": 0.05,
+  "min_log2fc": 1.0,
+  "min_total_counts": 10
+}

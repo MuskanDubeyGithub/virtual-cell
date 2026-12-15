@@ -65,6 +65,25 @@ def slug(text: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in text)
 
 
+# The agent is meant to write from what it knows, not from what it can look up.
+# Reading a paper during the run can also mean reading the paper a scored dataset
+# comes from, which would make the score partly a memory of the answer.
+WEB_TOOLS = ["WebSearch", "WebFetch"]
+
+# The prompt is the agent's only instruction, so it must not promise a tool the
+# run does not have. This line is appended to it and written into the run folder.
+WEB_NOTE = {False: ("This run has no web access, so look nothing up: write the "
+                    "blueprint from what you already know."),
+            True: ("This run has web access. You may look things up, but use no "
+                   "expression data from any source.")}
+
+
+def prompt_text(args) -> str:
+    """The prompt as the agent receives it, including the note on web access."""
+    base = (REPO / PROMPTS[args.model_variant]).read_text().rstrip()
+    return f"{base}\n\n## Looking things up\n\n{WEB_NOTE[bool(args.allow_web)]}\n"
+
+
 def claude_command(args, prompt: str) -> list[str]:
     cmd = [args.claude_bin, "-p", prompt,
            "--model", args.model,
@@ -73,17 +92,19 @@ def claude_command(args, prompt: str) -> list[str]:
            "--output-format", "stream-json", "--verbose"]  # full transcript, one event per line
     if not args.no_isolate:
         cmd += ["--safe-mode", "--strict-mcp-config"]  # no CLAUDE.md, skills, plugins, MCP
+    if not args.allow_web:
+        cmd += ["--disallowed-tools", *WEB_TOOLS]
     return cmd
 
 
-def prepare(args, scenario_path: Path, scenario: dict, run_dir: Path) -> None:
+def prepare(args, scenario_path: Path, scenario: dict, run_dir: Path, prompt: str) -> None:
     """Copy exactly what the agent may see into a fresh run directory."""
     (run_dir / "logs").mkdir(parents=True)
     shutil.copy(REPO / TEMPLATES[args.model_variant], run_dir / TEMPLATES[args.model_variant])
     for name in SHARED:
         shutil.copy(REPO / name, run_dir / name)
     shutil.copy(scenario_path, run_dir / "scenario.jsonc")
-    shutil.copy(REPO / PROMPTS[args.model_variant], run_dir / "prompt.md")
+    (run_dir / "prompt.md").write_text(prompt)   # exactly what the agent was given
     gene_list = default_gene_list(scenario["species"])
     (run_dir / "gene_lists").mkdir()
     shutil.copy(gene_list, run_dir / "gene_lists" / gene_list.name)
@@ -117,15 +138,19 @@ def read_transcript(path: Path) -> dict:
     return record
 
 
-def changed_copies(args, scenario_path: Path, scenario: dict, run_dir: Path) -> list[str]:
+def changed_copies(args, scenario_path: Path, scenario: dict, run_dir: Path,
+                   prompt: str) -> list[str]:
     """Copied files that differ from their originals after the agent worked."""
     originals = {name: REPO / name for name in SHARED}
     originals["scenario.jsonc"] = scenario_path
-    originals["prompt.md"] = REPO / PROMPTS[args.model_variant]
     gene_list = default_gene_list(scenario["species"])
     originals[f"gene_lists/{gene_list.name}"] = gene_list
-    return sorted(name for name, original in originals.items()
-                  if not (run_dir / name).exists() or sha256(run_dir / name) != sha256(original))
+    changed = [name for name, original in originals.items()
+               if not (run_dir / name).exists() or sha256(run_dir / name) != sha256(original)]
+    written = run_dir / "prompt.md"
+    if not written.exists() or written.read_text() != prompt:
+        changed.append("prompt.md")
+    return sorted(changed)
 
 
 def outside_paths(events: list[dict], agent_dir: Path) -> list[str]:
@@ -147,7 +172,7 @@ def outside_paths(events: list[dict], agent_dir: Path) -> list[str]:
                 continue
             inp = b.get("input") or {}
             text = " ".join(str(inp.get(k, "")) for k in ("command", "file_path", "path", "pattern"))
-            found.update(re.findall(r"(?:~|\$HOME)[\w/.\-]*", text))
+            found.update(re.findall(r"(?:~|\$HOME)(?:/[\w.\-]*)+|(?:~|\$HOME)(?=\s|$)", text))
             found.update(re.findall(r"(?<![\w.])\.\./[\w/.\-]*|(?<![\w.])\.\.(?=\s|$)", text))
             for path in re.findall(r"(?<![\w.~/])/(?:Users|home|private|var|tmp|Volumes|mnt|root)"
                                    r"(?:/[\w.\-]+)*/?", text):
@@ -157,7 +182,7 @@ def outside_paths(events: list[dict], agent_dir: Path) -> list[str]:
 
 
 def finish(args, run_dir: Path, proc, started: float, scenario_path: Path,
-           scenario: dict, agent_dir: Path) -> dict:
+           scenario: dict, agent_dir: Path, prompt: str) -> dict:
     """After the agent: static check, all checks with summary and parameter table, cost."""
     template = TEMPLATES[args.model_variant]
     record = {"agent_returncode": proc.returncode,
@@ -170,7 +195,7 @@ def finish(args, run_dir: Path, proc, started: float, scenario_path: Path,
         record["static_check"] = f"failed: {e}"
 
     # the copies the agent got must be unchanged; the checks use the originals anyway
-    record["changed_copies"] = changed_copies(args, scenario_path, scenario, run_dir)
+    record["changed_copies"] = changed_copies(args, scenario_path, scenario, run_dir, prompt)
     module_name, class_name = BLUEPRINT_CLASSES[args.model_variant]
     checks = subprocess.run(
         [sys.executable, "-c", FINAL_CHECK, str(REPO), module_name, class_name, template,
@@ -204,6 +229,8 @@ def main() -> None:
     p.add_argument("--model-variant", default="nb", choices=sorted(TEMPLATES))
     p.add_argument("--work-root", type=Path, default=Path.home() / "nbp_runs",
                    help="Where run directories go; must be outside this repository.")
+    p.add_argument("--allow-web", action="store_true",
+                   help="let the agent search the web (off by default, see WEB_TOOLS)")
     p.add_argument("--no-isolate", action="store_true",
                    help="Let local CLAUDE.md, skills, MCP and memory load (diagnostics only).")
     p.add_argument("--claude-bin", default="claude")
@@ -227,7 +254,7 @@ def main() -> None:
     taken = [int(d.name.split("run")[-1][:2]) for d in cohort.glob("*_run[0-9][0-9]*")]
     first = max(taken, default=0) + 1
 
-    prompt = (REPO / PROMPTS[args.model_variant]).read_text()
+    prompt = prompt_text(args)
     env = dict(os.environ)
     if not args.no_isolate:
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
@@ -238,11 +265,12 @@ def main() -> None:
         # the agent works in a fresh temporary folder with no other runs beside it;
         # the folder moves into the cohort once the agent is done
         agent_dir = Path(tempfile.mkdtemp(prefix="nbp_")) / run_dir.name
-        prepare(args, scenario_path, scenario, agent_dir)
+        prepare(args, scenario_path, scenario, agent_dir, prompt)
         meta = {
             "run": run_dir.name, "scenario": str(scenario_path), "model": args.model,
             "effort": args.effort, "model_variant": args.model_variant,
-            "isolated": not args.no_isolate, "started": datetime.now().isoformat(),
+            "isolated": not args.no_isolate, "web_allowed": bool(args.allow_web),
+            "started": datetime.now().isoformat(),
             "template_sha256": sha256(REPO / TEMPLATES[args.model_variant]),
             "prompt_sha256": sha256(REPO / PROMPTS[args.model_variant]),
         }
@@ -272,7 +300,8 @@ def main() -> None:
         shutil.rmtree(agent_dir.parent, ignore_errors=True)
         Path(out.name).rename(run_dir / "logs" / "transcript.jsonl")
         Path(err.name).rename(run_dir / "logs" / "agent_stderr.log")
-        meta.update(finish(args, run_dir, proc, started, scenario_path, scenario, agent_dir))
+        meta.update(finish(args, run_dir, proc, started, scenario_path, scenario,
+                           agent_dir, prompt))
         (run_dir / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
         (cohort / f"{run_dir.name}.pending.json").unlink(missing_ok=True)
         print(f"{run_dir.name}: agent rc={proc.returncode}, "
